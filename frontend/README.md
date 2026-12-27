@@ -60,7 +60,7 @@ The project uses a RAG (Retrieval-Augmented Generation) approach for this.
 ### AI
 
 - `openai/gpt-oss-20b`
-- Qdrant Vector Database
+- Weaviate Vector Database
 - `nomic-embed-text-v1.5` for embeddings
 - RAG for working with uploaded documents
 - Tavily for web search
@@ -89,7 +89,7 @@ Extract PDF Content
     ↓
 Create Embeddings
     ↓
-Store in Qdrant
+Store in Weaviate
     ↓
 User asks a question
     ↓
