@@ -6,6 +6,7 @@ import crypto from "crypto"
 import User from "./models/User.js"
 import cookieParser from "cookie-parser";
 import connectdb from "./db.js"
+import client from "./config/weaviate.js"
 
 
 const App = express()

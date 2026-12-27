@@ -1,15 +1,15 @@
 {
   "type": "module",
-   "scripts": {
+  "scripts": {
     "start": "node server.js"
   },
   "dependencies": {
     "@langchain/community": "^1.1.29",
     "@langchain/core": "^1.2.5",
     "@langchain/textsplitters": "^1.0.1",
-    "@qdrant/js-client-rest": "^1.19.0",
     "@tavily/core": "^0.7.7",
     "@upstash/redis": "^1.38.2",
+    "@weaviate/node": "^3.16.0",
     "cloudinary": "^2.11.0",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.6",

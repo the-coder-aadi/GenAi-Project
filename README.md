@@ -20,11 +20,11 @@ Most students already have their notes and books as PDFs. Medhā AI lets them as
 
 ## How it works
 
-When you upload a PDF, the text is split into small chunks and converted into embeddings. These are stored in a vector database. When you ask a question, the most relevant chunks are fetched and sent to the LLM along with your question, so the answer comes from your own material.
+When you upload a PDF, the text is split into small chunks and converted into embeddings. These are stored in Weaviate. When you ask a question, the most relevant chunks are fetched and sent to the LLM along with your question, so the answer comes from your own material.
 
-```
-PDF upload → text chunks → embeddings → Qdrant
-Your question → similar chunks from Qdrant → LLM → answer in your language
+```text
+PDF upload → text chunks → embeddings → Weaviate
+Your question → similar chunks from Weaviate → LLM → answer in your language
 ```
 
 A few details:
@@ -43,7 +43,7 @@ A few details:
 | Frontend | React, Vite, Tailwind CSS |
 | Backend | Node.js, Express |
 | LLM | Groq (`openai/gpt-oss-20b`) |
-| RAG | LangChain text splitters, Nomic embeddings, Qdrant |
+| RAG | LangChain text splitters, Nomic embeddings, Weaviate |
 | Web search | Tavily |
 | Language support | Sarvam AI |
 | Database | MongoDB |
@@ -71,16 +71,16 @@ All plans include every feature. Only the limits change. Paid plans are valid fo
 
 ## Project structure
 
-```
+```text
 GenAi-Project/
 ├── backend/
 │   ├── server.js       # Express app, payment routes, webhook
 │   ├── chatbot.js      # Chat, quiz, summary, upload and limits
-│   ├── Rag.js          # Chunking, embeddings, Qdrant search
+│   ├── Rag.js          # Chunking, embeddings, Weaviate search
 │   ├── sarvam.js       # Language detection and translation
 │   ├── redis.js        # Redis client
 │   ├── db.js           # MongoDB connection
-│   ├── config/         # Cloudinary setup
+│   ├── config/         # Cloudinary and Weaviate setup
 │   └── models/         # User, Document, Summary schemas
 └── frontend/
     └── src/
@@ -118,8 +118,8 @@ GROQ_API=
 TAVILY_API_KEY=
 NOMIC_API_KEY=
 SARVAM_API_KEY=
-QDRANT_URL=
-QDRANT_API_KEY=
+WEAVIATE_URL=
+WEAVIATE_API_KEY=
 UPSTASH_REDIS_REST_URL=
 UPSTASH_REDIS_REST_TOKEN=
 CLOUDINARY_CLOUD_NAME=
@@ -138,7 +138,7 @@ node server.js
 
 Two things to set up first:
 
-- In Qdrant, create a collection named `medha-ai-documents` with a vector size of **768** (this matches the Nomic embedding size).
+- In Weaviate Cloud, create a collection named `MedhaAIDocuments` with self-provided vectors and a vector dimension of **768** (this matches the Nomic embedding size). Add these properties: `text`, `sessionid`, `documentId`, and `fileHash`. Make `sessionid`, `documentId`, and `fileHash` filterable.
 - In `server.js`, the CORS origin points to the deployed frontend. For local use, switch it to `http://localhost:5173`.
 
 **3. Frontend**

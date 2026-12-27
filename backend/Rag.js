@@ -2,46 +2,10 @@ import dotenv from "dotenv"
 dotenv.config()
 import { PDFLoader } from "@langchain/community/document_loaders/fs/pdf";
 import { RecursiveCharacterTextSplitter } from "@langchain/textsplitters";
-// import { pipeline } from "@huggingface/transformers";
-import { QdrantClient } from "@qdrant/js-client-rest";
+
+import weaviateClient from "./config/weaviate.js";
 import crypto from "crypto"
-
-const qdrant = new QdrantClient({
-url:process.env.QDRANT_URL,
-    apiKey:process.env.QDRANT_API_KEY
-})
-
-await qdrant.createPayloadIndex("medha-ai-documents", {
-    field_name: "sessionid",
-    field_schema: "keyword"
-});
-
-await qdrant.createPayloadIndex("medha-ai-documents", {
-    field_name: "documentId",
-    field_schema: "keyword"
-});
-
-
-await qdrant.createPayloadIndex("medha-ai-documents", {
-    field_name: "fileHash",
-    field_schema: "keyword"
-});
-
-//    let extracter;
-
-// async function getExtracter() {
-//   if (!extracter) {
-//     extracter = await pipeline(
-//       "feature-extraction",
-//       "nomic-ai/nomic-embed-text-v1.5",
-//    {
-//     device: "cpu",
-//   }
-//     );
-//   }
-
-//   return extracter;
-// }
+import { Filters } from "@weaviate/node";
 
 
 async function getNomicEmbeddings(texts, taskType) {
@@ -75,116 +39,81 @@ async function getNomicEmbeddings(texts, taskType) {
   return data.embeddings;
 }
 
-    export async function isDuplicate(sessionid, fileHash) {
-    const result = await qdrant.count("medha-ai-documents", {
-        filter: {
-            must: [
-                {
-                    key: "sessionid",
-                    match: {
-                        value: sessionid
-                    }
-                },
-                {
-                    key: "fileHash",
-                    match: {
-                        value: fileHash
-                    }
-                }
-            ]
-        },
-        exact: true
-    });
+export async function isDuplicate(sessionid, fileHash) {
+  const collection = weaviateClient.collections.use(
+    "MedhaAIDocuments"
+  );
 
-    return result.count > 0;
+  const result = await collection.query.fetchObjects({
+    filters: Filters.and(
+      collection.filter.byProperty("sessionid").equal(sessionid),
+      collection.filter.byProperty("fileHash").equal(fileHash)
+    ),
+    limit: 1,
+  });
+
+  return result.objects.length > 0;
 }
 
 export async function storedocument(filepath, sessionid, fileHash, documentId) {
-    // const extracter = await getExtracter();
-    //   const documentId = crypto.randomUUID();
+  const loder = await new PDFLoader(filepath, { splitPages: false });
+  const doc = await loder.load();
 
-    const loder = await new PDFLoader(filepath, {splitPages:false})
-    const doc = await loder.load()
+  const spliter = await new RecursiveCharacterTextSplitter({
+    chunkSize: 500,
+    chunkOverlap: 100
+  });
 
-    const spliter = await new RecursiveCharacterTextSplitter({
-        chunkSize:500,
-        chunkOverlap:100
-    })
-    const chunks = await spliter.splitDocuments(doc)
+  const chunks = await spliter.splitDocuments(doc);
 
+  const batchSize = 20;
 
+  const collection = weaviateClient.collections.use("MedhaAIDocuments");
 
-    let vectors = []
+  for (let i = 0; i < chunks.length; i += batchSize) {
+    const batch = chunks.slice(i, i + batchSize);
 
-//     for (let i = 0; i < chunks.length; i++) {
-//       const embedding = await extracter(
-//         "search_document: " + chunks[i].pageContent,
-//         {
-//             pooling:"mean",
-//             normalize:true
-//         }
-//       )
+    const texts = batch.map(
+      (chunk) => chunk.pageContent
+    );
 
-//       const vector = embedding.tolist()[0]
-//  vectors.push({
-//   id: crypto.randomUUID(),
-//   vector:vector,
-//   payload:{
-//    text:chunks[i].pageContent,
-//       sessionid: sessionid,
-//     documentId: documentId,
-//     fileHash:fileHash
-//   }
-// })
-        
-//     }
+    const embeddings = await getNomicEmbeddings(
+      texts,
+      "search_document"
+    );
 
-const batchSize = 20;
+    const objects = [];
 
-for (let i = 0; i < chunks.length; i += batchSize) {
-  const batch = chunks.slice(i, i + batchSize);
+    for (let j = 0; j < batch.length; j++) {
+      objects.push({
+        id: crypto.randomUUID(),
 
-  const texts = batch.map(
-    (chunk) => chunk.pageContent
-  );
+        properties: {
+          text: batch[j].pageContent,
+          sessionid: sessionid,
+          documentId: documentId,
+          fileHash: fileHash,
+        },
 
-  const embeddings = await getNomicEmbeddings(
-    texts,
-    "search_document"
-  );
+        vectors: embeddings[j],
+      });
+    }
 
-  for (let j = 0; j < batch.length; j++) {
-    vectors.push({
-      id: crypto.randomUUID(),
+    const result = await collection.data.insertMany(objects);
 
-      vector: embeddings[j],
-
-      payload: {
-        text: batch[j].pageContent,
-        sessionid: sessionid,
-        documentId: documentId,
-        fileHash: fileHash,
-      },
-    });
-  }
-
-  console.log(
-    `Embedded ${Math.min(
-      i + batch.length,
-      chunks.length
-    )}/${chunks.length}`
+    if (result.hasErrors) {
+  throw new Error(
+    "Weaviate insertion failed: " +
+    JSON.stringify(result.errors)
   );
 }
 
+    console.log(
+      `Stored ${Math.min(i + batch.length, chunks.length)}/${chunks.length} chunks`
+    );
+  }
 
-    await qdrant.upsert("medha-ai-documents", {
-        wait:true,
-        points:vectors
-    })
-
-    console.log("embeddings store in vector db");
-   
-    
+  console.log("Embeddings stored in Weaviate!");
 }
 
 export async function searchdocuments(
@@ -192,8 +121,6 @@ export async function searchdocuments(
   sessionid,
   documentId
 ) {
-
-
   const embeddings = await getNomicEmbeddings(
     [query],
     "search_query"
@@ -201,62 +128,55 @@ export async function searchdocuments(
 
   const vector = embeddings[0];
 
-    const result = await qdrant.query("medha-ai-documents",{
-       query:vector,
-       limit:3,
-       with_payload:true,
-         score_threshold: 0.5,
+  const collection = weaviateClient.collections.use(
+    "MedhaAIDocuments"
+  );
 
-    filter: {
-        must: [
-            {
-                key: "sessionid",
-                match: {
-                    value: sessionid
-                }
-            },
-              {
-                key: "documentId",
-                match: {
-                    any: documentId
-                }
-            }
-        ]
-    }
-    })
+  console.log("sessionid:", sessionid, typeof sessionid);
+console.log("documentId:", documentId, Array.isArray(documentId));
 
-   return result.points
-    
-}
+  const result = await collection.query.nearVector(vector, {
+    limit: 3,
 
- async function getDocumentChunks(
-  sessionid,
-  documentId
-) {
-  const results = await qdrant.scroll("medha-ai-documents", {
-    filter: {
-      must: [
-        {
-          key: "sessionid",
-          match: {
-            value: sessionid
-          }
-        },
-        {
-          key: "documentId",
-          match: {
-            value: documentId
-          }
-        }
-      ]
-    },
+  filters: Filters.and(
+  collection.filter.byProperty("sessionid").equal(sessionid),
+  Filters.or(
+    ...documentId.map((id) =>
+      collection.filter.byProperty("documentId").equal(id)
+    )
+  )
+),
 
-    limit: 1000,
-    with_payload: true,
-    with_vector: false
+    distance: 0.5,
   });
 
-  return results.points;
+  return result.objects;
+}
+
+async function getDocumentChunks(sessionid, documentId) {
+  const collection = weaviateClient.collections.use("MedhaAIDocuments");
+
+  const documentIds = Array.isArray(documentId)
+    ? documentId
+    : [documentId];
+
+  if (documentIds.length === 0) {
+    return [];
+  }
+
+  const results = await collection.query.fetchObjects({
+    filters: Filters.and(
+      collection.filter.byProperty("sessionid").equal(sessionid),
+      Filters.or(
+        ...documentIds.map((id) =>
+          collection.filter.byProperty("documentId").equal(id)
+        )
+      )
+    ),
+    limit: 1000,
+  });
+
+  return results.objects;
 }
 
 export async function getSummaryChunks(
@@ -283,25 +203,16 @@ const totalChunks = results.length;
 
 
 export async function deleteDocumentVectors(documentId, sessionid) {
-  await qdrant.delete("medha-ai-documents", {
-    filter: {
-      must: [
-        {
-          key: "documentId",
-          match: {
-            value: documentId,
-          },
-        },
-        {
-          key: "sessionid",
-          match: {
-            value: sessionid,
-          },
-        },
-      ],
-    },
-    wait: true,
-  });
+  const collection = weaviateClient.collections.use(
+    "MedhaAIDocuments"
+  );
+
+  await collection.data.deleteMany(
+    Filters.and(
+      collection.filter.byProperty("documentId").equal(documentId),
+      collection.filter.byProperty("sessionid").equal(sessionid)
+    )
+  );
 
   console.log("Document vectors deleted:", {
     documentId,
@@ -310,83 +221,73 @@ export async function deleteDocumentVectors(documentId, sessionid) {
 }
 
 export async function getquizs(sessionid, documentId) {
+  const collection = weaviateClient.collections.use(
+    "MedhaAIDocuments"
+  );
 
-    const result = await qdrant.scroll("medha-ai-documents", {
-        limit: 100,
-        with_payload: true,
+  const result = await collection.query.fetchObjects({
+    limit: 100,
 
-        filter: {
-            must: [
-                {
-                    key: "sessionid",
-                    match: {
-                        value: sessionid
-                    }
-                },
-                {
-                    key: "documentId",
-                    match: {
-                        any: documentId
-                    }
-                }
-            ]
-        }
-    });
+   filters: Filters.and(
+  collection.filter.byProperty("sessionid").equal(sessionid),
+  Filters.or(
+    ...documentId.map((id) =>
+      collection.filter.byProperty("documentId").equal(id)
+    )
+  )
+),
+  });
 
-    const points = result.points || [];
+  const points = result.objects || [];
 
-    // Har PDF ke chunks alag karo
-    const chunksByPdf = {};
+  // Har PDF ke chunks alag karo
+  const chunksByPdf = {};
 
-    for (const point of points) {
-        const pdfId = point.payload.documentId;
+  for (const point of points) {
+    const pdfId = point.properties.documentId;
 
-        if (!chunksByPdf[pdfId]) {
-            chunksByPdf[pdfId] = [];
-        }
-
-        chunksByPdf[pdfId].push(point);
+    if (!chunksByPdf[pdfId]) {
+      chunksByPdf[pdfId] = [];
     }
 
-    // PDFs ko random order me karo
-    const pdfIds = Object.keys(chunksByPdf)
-        .sort(() => Math.random() - 0.5);
+    chunksByPdf[pdfId].push(point);
+  }
 
-    const randomChunks = [];
+  // PDFs ko random order me karo
+  const pdfIds = Object.keys(chunksByPdf)
+    .sort(() => Math.random() - 0.5);
 
-    // Randomly selected PDFs se chunks lo
-    while (
-        randomChunks.length < 3 &&
-        pdfIds.length > 0
-    ) {
-        const pdfIndex = Math.floor(
-            Math.random() * pdfIds.length
-        );
+  const randomChunks = [];
 
-        const pdfId = pdfIds[pdfIndex];
+  // Randomly selected PDFs se chunks lo
+  while (
+    randomChunks.length < 3 &&
+    pdfIds.length > 0
+  ) {
+    const pdfIndex = Math.floor(
+      Math.random() * pdfIds.length
+    );
 
-        const chunks = chunksByPdf[pdfId];
+    const pdfId = pdfIds[pdfIndex];
 
-        if (chunks.length > 0) {
+    const chunks = chunksByPdf[pdfId];
 
-            const randomIndex = Math.floor(
-                Math.random() * chunks.length
-            );
+    if (chunks.length > 0) {
+      const randomIndex = Math.floor(
+        Math.random() * chunks.length
+      );
 
-            randomChunks.push(
-                chunks[randomIndex]
-            );
+      randomChunks.push(chunks[randomIndex]);
 
-            // Same chunk dobara nahi
-            chunks.splice(randomIndex, 1);
-        }
-
-        // Is PDF ke chunks khatam ho gaye
-        if (chunks.length === 0) {
-            pdfIds.splice(pdfIndex, 1);
-        }
+      // Same chunk dobara nahi
+      chunks.splice(randomIndex, 1);
     }
 
+    // Is PDF ke chunks khatam ho gaye
+    if (chunks.length === 0) {
+      pdfIds.splice(pdfIndex, 1);
+    }
+  }
 
-    return randomChunks;
+  return randomChunks;
 }

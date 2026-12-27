@@ -265,7 +265,7 @@ chatbot.get("/user/session", async (req, res) => {
 });
 
 chatbot.post("/upload-pdf", upload.single("pdf"), async (req, res) => {
-      let qdrantDone = false;
+      let vectorDbDone = false;
 let cloudinaryDone = false;
  let sessionId = null;
   let documentId = null;
@@ -328,7 +328,7 @@ if (documentCount >= 5) {
       fileHash,
       documentId
     )
-    qdrantDone = true
+    vectorDbDone = true
 
         // PDF Cloudinary par upload
     const cloudinaryResult = await cloudinary.uploader.upload(
@@ -364,8 +364,8 @@ if (documentCount >= 5) {
 
     console.log(error);
 
-  if (qdrantDone) {
-  console.log("ROLLBACK: deleting Qdrant vectors", {
+if (vectorDbDone) {
+  console.log("ROLLBACK: deleting Weaviate vectors", {
     sessionId,
     documentId
   });
@@ -375,7 +375,7 @@ if (documentCount >= 5) {
     sessionId
   );
 
-  console.log("ROLLBACK: Qdrant delete completed");
+  console.log("ROLLBACK: Weaviate delete completed");
 }
 
   // Rollback Cloudinary
@@ -1040,8 +1040,9 @@ console.log("CHUNKS:", chunks.length);
       };
     }
 
-  const text = chunks
-  .map(chunk => chunk.payload.text)
+const text = chunks
+  .map(chunk => chunk.properties.text)
+  .filter(Boolean)
   .join("\n\n");
 
   if (!text.trim()) {
@@ -1152,7 +1153,7 @@ async function QuizAi(sessionid, documentId, quota, retrycount = 0) {
     
 
 const hasText = quizs.some(
-    item => item?.payload?.text?.trim()
+    item => item?.properties?.text?.trim()
 );
 
 if (!hasText) {
@@ -1164,9 +1165,18 @@ if (!hasText) {
 console.log(hasText);
 
 
-    const context = quizs
-        .map((item, index) => `SOURCE ${index + 1}:\n${item.payload.text}`)
-        .join("\n\n");
+ const context = quizs
+    .map((item, index) =>
+        `SOURCE ${index + 1}:\n${item.properties.text}`
+    )
+    .join("\n\n");
+
+    if (!context.trim()) {
+    return {
+        error: true,
+        message: "No readable text found in this PDF."
+    };
+}
 
 
     const message = [
@@ -1735,22 +1745,14 @@ if (pdfSelected) {
 
   
 
-   const relevantResults = results.filter(
-    result => result.score >= 0.55
-);
+const context = results
+    .map(result => result.properties.text)
+    .filter(Boolean)
+    .join("\n\n");
 
-if (relevantResults.length === 0) {
+if (!context.trim()) {
     return "I couldn't find that information in the selected PDF.";
 }
-
-const context = relevantResults
-    .map(result => result.payload.text)
-    .join("\n\n");
-   
-
-    if (!context.trim()) {
-        return "I couldn't find that information in the selected PDF...";
-    }
 
     message[0].content += `
     
